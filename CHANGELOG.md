@@ -9,8 +9,11 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
 ### Changed
 
+- Requires `armature-core` 0.14, `armature-log` 0.4.
 - **Breaking:** replaced `chrono` with `time` 0.3, since `chrono` is unmaintained ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)). These public fields changed from `chrono::DateTime<chrono::Utc>` to `time::OffsetDateTime` (produced in UTC): `RequestRecord::timestamp`, `RateLimitEvent::timestamp`, `ErrorRecord::timestamp`, `AnalyticsSnapshot::timestamp`, `ErrorSummary::last_seen`, `ClientRateLimitInfo::last_limited` and `Insight::timestamp`. No function signature changed. The serde wire format is unchanged: `AnalyticsSnapshot`, `ErrorSummary`, `ClientRateLimitInfo` and `Insight` still write timestamps as RFC 3339 in UTC with a `Z` suffix and 0/3/6/9 fractional digits, byte-for-byte what chrono wrote, and previously exported JSON still deserialises (any RFC 3339 offset is accepted and normalised to UTC). Code that builds or reads these fields must use `time` (e.g. `OffsetDateTime::now_utc()`) instead of `chrono`.
 - Raised the MSRV to Rust 1.100 (`rust-version = "1.100"`); the CI MSRV job now checks on 1.100.0.
 
