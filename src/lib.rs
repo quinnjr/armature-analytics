@@ -62,6 +62,7 @@ mod error;
 mod insights;
 mod metrics;
 mod middleware;
+mod rfc3339;
 
 pub use collector::*;
 pub use config::*;
@@ -70,11 +71,11 @@ pub use insights::*;
 pub use metrics::*;
 pub use middleware::*;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use time::OffsetDateTime;
 
 /// Main analytics instance
 ///
@@ -87,7 +88,7 @@ pub struct Analytics {
 struct AnalyticsInner {
     config: AnalyticsConfig,
     collector: MetricsCollector,
-    started_at: DateTime<Utc>,
+    started_at: OffsetDateTime,
 }
 
 impl Analytics {
@@ -98,7 +99,7 @@ impl Analytics {
             inner: Arc::new(AnalyticsInner {
                 config,
                 collector,
-                started_at: Utc::now(),
+                started_at: OffsetDateTime::now_utc(),
             }),
         }
     }
@@ -123,8 +124,9 @@ impl Analytics {
         let collector = &self.inner.collector;
 
         AnalyticsSnapshot {
-            timestamp: Utc::now(),
-            uptime_seconds: (Utc::now() - self.inner.started_at).num_seconds() as u64,
+            timestamp: OffsetDateTime::now_utc(),
+            uptime_seconds: (OffsetDateTime::now_utc() - self.inner.started_at).whole_seconds()
+                as u64,
             requests: collector.request_metrics(),
             latency: collector.latency_metrics(),
             errors: collector.error_metrics(),
@@ -166,7 +168,7 @@ pub struct RequestRecord {
     /// Request duration
     pub duration: Duration,
     /// Request timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: OffsetDateTime,
     /// Client identifier (IP, user ID, etc.)
     pub client_id: Option<String>,
     /// Response body size in bytes
@@ -190,7 +192,7 @@ impl RequestRecord {
             path: path.into(),
             status,
             duration,
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
             client_id: None,
             response_size: None,
             authenticated: false,
@@ -265,7 +267,7 @@ pub struct RateLimitEvent {
     /// Endpoint affected
     pub endpoint: Option<String>,
     /// Timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: OffsetDateTime,
 }
 
 impl RateLimitEvent {
@@ -277,7 +279,7 @@ impl RateLimitEvent {
             limit,
             window_seconds: window,
             endpoint: None,
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
         }
     }
 
@@ -289,7 +291,7 @@ impl RateLimitEvent {
             limit,
             window_seconds: window,
             endpoint: None,
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
         }
     }
 
@@ -326,7 +328,7 @@ pub struct ErrorRecord {
     /// Stack trace (if available)
     pub stack_trace: Option<String>,
     /// Timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: OffsetDateTime,
     /// Additional context
     pub context: HashMap<String, String>,
 }
@@ -339,7 +341,7 @@ impl ErrorRecord {
             status: None,
             endpoint: None,
             stack_trace: None,
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
             context: HashMap::new(),
         }
     }
@@ -367,8 +369,9 @@ impl ErrorRecord {
 /// Complete analytics snapshot for dashboard/export
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyticsSnapshot {
-    /// Snapshot timestamp
-    pub timestamp: DateTime<Utc>,
+    /// Snapshot timestamp (UTC)
+    #[serde(with = "crate::rfc3339")]
+    pub timestamp: OffsetDateTime,
     /// Uptime in seconds
     pub uptime_seconds: u64,
     /// Request metrics
@@ -462,7 +465,8 @@ pub struct ErrorSummary {
     pub error_type: String,
     pub message: String,
     pub count: u64,
-    pub last_seen: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub last_seen: OffsetDateTime,
 }
 
 /// Rate limit metrics
@@ -487,7 +491,8 @@ pub struct RateLimitMetrics {
 pub struct ClientRateLimitInfo {
     pub client_id: String,
     pub times_limited: u64,
-    pub last_limited: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub last_limited: OffsetDateTime,
 }
 
 /// Per-endpoint metrics
@@ -533,6 +538,65 @@ pub struct ThroughputMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // JSON as the chrono-based 0.6 release wrote it: RFC 3339, UTC, `Z`,
+    // fraction omitted or padded to 3/6/9 digits.
+    const CHRONO_ERROR_SUMMARY: &str =
+        r#"{"error_type":"db","message":"down","count":3,"last_seen":"2026-01-02T03:04:05.120Z"}"#;
+    const CHRONO_CLIENT_INFO: &str =
+        r#"{"client_id":"c1","times_limited":2,"last_limited":"2026-01-02T03:04:05.123400Z"}"#;
+
+    #[test]
+    fn error_summary_json_is_byte_identical_to_chrono() {
+        let summary: ErrorSummary = serde_json::from_str(CHRONO_ERROR_SUMMARY).unwrap();
+        assert_eq!(
+            summary.last_seen,
+            time::macros::datetime!(2026-01-02 03:04:05.12 UTC)
+        );
+        assert_eq!(
+            serde_json::to_string(&summary).unwrap(),
+            CHRONO_ERROR_SUMMARY
+        );
+    }
+
+    #[test]
+    fn client_rate_limit_info_json_is_byte_identical_to_chrono() {
+        let info: ClientRateLimitInfo = serde_json::from_str(CHRONO_CLIENT_INFO).unwrap();
+        assert_eq!(
+            info.last_limited,
+            time::macros::datetime!(2026-01-02 03:04:05.1234 UTC)
+        );
+        assert_eq!(serde_json::to_string(&info).unwrap(), CHRONO_CLIENT_INFO);
+    }
+
+    #[test]
+    fn snapshot_timestamps_keep_the_chrono_wire_format() {
+        let mut snapshot = Analytics::new(AnalyticsConfig::default()).snapshot();
+        snapshot.timestamp = time::macros::datetime!(2026-01-02 05:04:05 +02:00);
+        snapshot.errors.recent = vec![serde_json::from_str(CHRONO_ERROR_SUMMARY).unwrap()];
+        snapshot.rate_limits.top_limited_clients =
+            vec![serde_json::from_str(CHRONO_CLIENT_INFO).unwrap()];
+
+        let value = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(value["timestamp"], "2026-01-02T03:04:05Z");
+        assert_eq!(
+            value["errors"]["recent"][0]["last_seen"],
+            "2026-01-02T03:04:05.120Z"
+        );
+        assert_eq!(
+            value["rate_limits"]["top_limited_clients"][0]["last_limited"],
+            "2026-01-02T03:04:05.123400Z"
+        );
+
+        // A snapshot exported by the chrono version still loads.
+        let mut old = value;
+        old["timestamp"] = "2026-01-02T03:04:05.000000001Z".into();
+        let loaded: AnalyticsSnapshot = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            loaded.timestamp,
+            time::macros::datetime!(2026-01-02 03:04:05.000000001 UTC)
+        );
+    }
 
     #[test]
     fn test_request_record() {
