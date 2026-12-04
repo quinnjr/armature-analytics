@@ -5,12 +5,12 @@ use crate::{
     RateLimitEvent, RateLimitEventType, RateLimitMetrics, RequestMetrics, RequestRecord,
     ThroughputMetrics,
 };
-use chrono::Utc;
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+use time::OffsetDateTime;
 
 /// Thread-safe metrics collector
 pub struct MetricsCollector {
@@ -354,12 +354,12 @@ impl MetricsCollector {
                         .entry(client_id.clone())
                         .and_modify(|info| {
                             info.times_limited += 1;
-                            info.last_limited = Utc::now();
+                            info.last_limited = OffsetDateTime::now_utc();
                         })
                         .or_insert_with(|| ClientRateLimitInfo {
                             client_id,
                             times_limited: 1,
-                            last_limited: Utc::now(),
+                            last_limited: OffsetDateTime::now_utc(),
                         });
                 }
             }
