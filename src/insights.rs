@@ -1,8 +1,8 @@
 //! Analytics insights and alerting
 
 use crate::{AnalyticsSnapshot, EndpointMetrics, LatencyMetrics, RequestMetrics};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// Types of insights
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +34,8 @@ pub struct Insight {
     pub description: String,
     pub value: f64,
     pub threshold: f64,
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub timestamp: OffsetDateTime,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,7 +56,7 @@ impl Insight {
             description: description.into(),
             value: 0.0,
             threshold: 0.0,
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
             endpoint: None,
             recommendation: None,
         }
@@ -377,6 +378,18 @@ impl Default for InsightGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn insight_json_is_byte_identical_to_chrono() {
+        // As the chrono-based 0.6 release wrote it.
+        let chrono_json = r#"{"insight_type":"high_latency","severity":"warning","title":"t","description":"d","value":1.5,"threshold":1.0,"timestamp":"2026-01-02T03:04:05.000000001Z"}"#;
+        let insight: Insight = serde_json::from_str(chrono_json).unwrap();
+        assert_eq!(
+            insight.timestamp,
+            time::macros::datetime!(2026-01-02 03:04:05.000000001 UTC)
+        );
+        assert_eq!(serde_json::to_string(&insight).unwrap(), chrono_json);
+    }
 
     #[test]
     fn test_insight_creation() {
